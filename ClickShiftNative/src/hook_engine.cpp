@@ -82,19 +82,78 @@ static MouseTarget GetXBtn(DWORD mouseData) {
     return (HIWORD(mouseData) == XBUTTON2) ? MouseTarget::XButton2 : MouseTarget::XButton1;
 }
 
+void HookEngine::StartRecording(bool recordMouseButtons, bool recordMouseMove) {
+    std::lock_guard<std::mutex> lk(_recMutex);
+    _recorded.clear();
+    _recordMouse = recordMouseButtons;
+    _recordMouseMove = recordMouseMove;
+    _lastRecordMs = GetTickCount64();
+    _lastMoveRecordMs = 0;
+    _hasLastMovePt = false;
+    _lastMovePt = { 0, 0 };
+    _recording.store(true);
+}
+
+std::vector<MacroStep> HookEngine::StopRecording() {
+    _recording.store(false);
+    std::lock_guard<std::mutex> lk(_recMutex);
+    std::vector<MacroStep> out = std::move(_recorded);
+    _recorded.clear();
+    return out;
+}
+
+size_t HookEngine::RecordedStepCount() const {
+    std::lock_guard<std::mutex> lk(_recMutex);
+    return _recorded.size();
+}
+
+void HookEngine::RecordStep(MacroStepType type, int code, int y) {
+    if (!_recording.load()) return;
+    ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(_recMutex);
+        if (_recorded.size() >= 2048) return;
+        // Ignore stray MouseUp from releasing the "Record Macro" button right as recording starts
+        if (_recorded.empty() && type == MacroStepType::MouseUp) return;
+        if (!_recorded.empty() && now > _lastRecordMs) {
+            ULONGLONG delta = now - _lastRecordMs;
+            if (delta >= 15) {
+                int ms = static_cast<int>((std::min)(delta, static_cast<ULONGLONG>(5000)));
+                _recorded.push_back({ MacroStepType::Delay, 0, ms, 0 });
+            }
+        }
+        _recorded.push_back({ type, code, 0, y });
+        _lastRecordMs = now;
+    }
+    if (onRecordUpdated) onRecordUpdated();
+}
+
 LRESULT CALLBACK HookEngine::KeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode >= 0 && s_instance && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+    if (nCode >= 0 && s_instance) {
         const auto* info = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
         if (info->dwExtraInfo != kSyntheticTag) {
-            auto snap = std::atomic_load(&s_instance->_snapshot);
-            if (snap && !snap->panicHotkey.IsEmpty() && snap->panicHotkey.vk == static_cast<int>(info->vkCode)) {
-                if (snap->panicHotkey.ctrl == InputSender::IsCtrlDown() &&
-                    snap->panicHotkey.alt == InputSender::IsAltDown() &&
-                    snap->panicHotkey.shift == InputSender::IsShiftDown()) {
-                    auto cb = s_instance->onPanicHotkey;
-                    if (cb) std::thread(cb).detach();
+            bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+            bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+            if (isDown && info->vkCode == VK_ESCAPE) {
+                if (s_instance->onEscapePressed && s_instance->onEscapePressed()) {
                     return 1;
                 }
+            }
+            if (isDown) {
+                auto snap = std::atomic_load(&s_instance->_snapshot);
+                if (snap && !snap->panicHotkey.IsEmpty() && snap->panicHotkey.vk == static_cast<int>(info->vkCode)) {
+                    if (snap->panicHotkey.ctrl == InputSender::IsCtrlDown() &&
+                        snap->panicHotkey.alt == InputSender::IsAltDown() &&
+                        snap->panicHotkey.shift == InputSender::IsShiftDown()) {
+                        auto cb = s_instance->onPanicHotkey;
+                        if (cb) std::thread(cb).detach();
+                        return 1;
+                    }
+                }
+            }
+            if (s_instance->_recording.load() && (isDown || isUp)) {
+                s_instance->RecordStep(isDown ? MacroStepType::KeyDown : MacroStepType::KeyUp,
+                                       static_cast<int>(info->vkCode));
             }
         }
     }
@@ -109,9 +168,23 @@ LRESULT CALLBACK HookEngine::MouseProc(int nCode, WPARAM wParam, LPARAM lParam) 
     if (!snap) return CallNextHookEx(nullptr, nCode, wParam, lParam);
 
     if (wParam == WM_MOUSEMOVE) {
+        const auto* mi = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+        if (mi->dwExtraInfo != kSyntheticTag && s_instance->_macroPlaying.load())
+            return 1; // Let macro cursor glide smoothly without physical mouse fighting it (Esc stops)
+        if (mi->dwExtraInfo != kSyntheticTag && s_instance->_recording.load() && s_instance->_recordMouseMove) {
+            ULONGLONG now = GetTickCount64();
+            long long dx = static_cast<long long>(mi->pt.x) - static_cast<long long>(s_instance->_lastMovePt.x);
+            long long dy = static_cast<long long>(mi->pt.y) - static_cast<long long>(s_instance->_lastMovePt.y);
+            bool moved = !s_instance->_hasLastMovePt || (dx * dx + dy * dy >= 4);
+            if (moved && (!s_instance->_hasLastMovePt || now - s_instance->_lastMoveRecordMs >= 16)) {
+                s_instance->_hasLastMovePt = true;
+                s_instance->_lastMoveRecordMs = now;
+                s_instance->_lastMovePt = mi->pt;
+                s_instance->RecordStep(MacroStepType::MouseMove, mi->pt.x, mi->pt.y);
+            }
+        }
         if (s_instance->_downCount.load() == 0 || !snap->enabled)
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
-        const auto* mi = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
         if (mi->dwExtraInfo != kSyntheticTag)
             s_instance->HandleMouseMove(mi->pt, *snap);
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -120,6 +193,32 @@ LRESULT CALLBACK HookEngine::MouseProc(int nCode, WPARAM wParam, LPARAM lParam) 
     const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
     if (info->dwExtraInfo == kSyntheticTag)
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
+
+    if (s_instance->_recording.load() && s_instance->_recordMouse) {
+        auto ensureMoveBeforeClick = [&]() {
+            if (s_instance->_recordMouseMove) {
+                long long dx = static_cast<long long>(info->pt.x) - static_cast<long long>(s_instance->_lastMovePt.x);
+                long long dy = static_cast<long long>(info->pt.y) - static_cast<long long>(s_instance->_lastMovePt.y);
+                if (!s_instance->_hasLastMovePt || (dx * dx + dy * dy >= 1)) {
+                    s_instance->_hasLastMovePt = true;
+                    s_instance->_lastMovePt = info->pt;
+                    s_instance->_lastMoveRecordMs = GetTickCount64();
+                    s_instance->RecordStep(MacroStepType::MouseMove, info->pt.x, info->pt.y);
+                }
+            }
+        };
+        switch (wParam) {
+            case WM_LBUTTONDOWN: ensureMoveBeforeClick(); s_instance->RecordStep(MacroStepType::MouseDown, static_cast<int>(MouseTarget::Left)); break;
+            case WM_LBUTTONUP:   s_instance->RecordStep(MacroStepType::MouseUp, static_cast<int>(MouseTarget::Left)); break;
+            case WM_RBUTTONDOWN: ensureMoveBeforeClick(); s_instance->RecordStep(MacroStepType::MouseDown, static_cast<int>(MouseTarget::Right)); break;
+            case WM_RBUTTONUP:   s_instance->RecordStep(MacroStepType::MouseUp, static_cast<int>(MouseTarget::Right)); break;
+            case WM_MBUTTONDOWN: ensureMoveBeforeClick(); s_instance->RecordStep(MacroStepType::MouseDown, static_cast<int>(MouseTarget::Middle)); break;
+            case WM_MBUTTONUP:   s_instance->RecordStep(MacroStepType::MouseUp, static_cast<int>(MouseTarget::Middle)); break;
+            case WM_XBUTTONDOWN: ensureMoveBeforeClick(); s_instance->RecordStep(MacroStepType::MouseDown, static_cast<int>(GetXBtn(info->mouseData))); break;
+            case WM_XBUTTONUP:   s_instance->RecordStep(MacroStepType::MouseUp, static_cast<int>(GetXBtn(info->mouseData))); break;
+            default: break;
+        }
+    }
 
     if (!snap->enabled) {
         switch (wParam) {

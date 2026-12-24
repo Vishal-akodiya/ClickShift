@@ -19,7 +19,7 @@ Each scroll shortcut uses a trigger mode so normal scrolling keeps working:
 ### Pages
 1. **Buttons** — Interactive vector mouse diagram (with live pulse feedback), 3×3 target chips, 1×/2×/3×/Hold (plus expandable 4×/5×) click actions, and categorized preset picker (38 built-in shortcuts).
 2. **Scroll & Speed** — Quick 1-click wheel shortcuts, Scroll Feel controls (lines per notch, Super Scroll boost, reverse scroll, Shift+Scroll sideways), Mouse Speed controls (pointer speed, double-click speed, hold delay, pointer precision, swap L/R buttons, Restore Original PC Settings), and a live **Try It Here** test area.
-3. **Macros** — Lightweight native placeholder page pointing to the built-in presets (full macro recording planned for a future release).
+3. **Macros** — Record, edit, save, and replay keyboard & mouse macro sequences (with optional delays and repeat counts) and bind them to any button or scroll chord via the **Macros** submenu.
 4. **App Profiles** — Auto-switch mappings by active app process (`chrome`, `code`, etc.) with create/duplicate/delete and instant profile switching.
 5. **Settings** — Default scroll trigger mode, Windows startup & system tray toggles, floating HUD toast toggle, global pause/resume hotkey (`Ctrl + Alt + P`), Open Config Folder, Restart as Admin, and Reset All to Defaults.
 

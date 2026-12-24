@@ -5,9 +5,11 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "resource.h"
@@ -16,6 +18,7 @@
 #include "input_sender.h"
 #include "hook_engine.h"
 #include "system_ctrl.h"
+#include "edge_glow.h"
 
 #ifdef _MSC_VER
 #pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -73,6 +76,9 @@ constexpr UINT WM_TOAST_SHOW     = WM_APP + 3;
 constexpr UINT WM_PULSE_ZONE     = WM_APP + 4;
 constexpr UINT WM_TOGGLE_ENGINE  = WM_APP + 5;
 constexpr UINT WM_PROFILE_SWITCH = WM_APP + 6;
+constexpr UINT WM_MACRO_REC_UPD  = WM_APP + 7;
+constexpr UINT WM_MACRO_ESC_STOP = WM_APP + 8;
+constexpr UINT WM_EDGE_GLOW      = WM_APP + 9;
 constexpr UINT_PTR kToastTimerId = 1;
 constexpr UINT_PTR kPulseTimerId = 2;
 
@@ -83,6 +89,7 @@ enum EditId {
     ID_EDIT_SANDBOX2 = 3002,
     ID_EDIT_PROF_NAME = 3003,
     ID_EDIT_PROF_PROC = 3004,
+    ID_EDIT_MACRO_NAME = 3005,
 };
 
 enum TrayId {
@@ -128,6 +135,23 @@ enum HitKind {
     HK_PROF_ACTIVATE,
     HK_PROF_ENABLE,
     HK_PROF_SAVE,
+    // Macros page
+    HK_MAC_NEW,
+    HK_MAC_DUP,
+    HK_MAC_DEL,
+    HK_MAC_ITEM,
+    HK_MAC_SAVE_NAME,
+    HK_MAC_RECORD,
+    HK_MAC_PLAY,
+    HK_MAC_CLEAR,
+    HK_MAC_TOGGLE_DELAYS,
+    HK_MAC_TOGGLE_MOUSE,
+    HK_MAC_TOGGLE_MOVE,
+    HK_MAC_REPEAT_DEC,
+    HK_MAC_REPEAT_INC,
+    HK_MAC_ADD_DELAY_100,
+    HK_MAC_ADD_DELAY_500,
+    HK_MAC_STEP_DEL,
     // Settings page
     HK_SET_DEF_MODE,
     HK_SET_STARTWIN,
@@ -182,6 +206,7 @@ HWND g_editSandbox1 = nullptr;
 HWND g_editSandbox2 = nullptr;
 HWND g_editProfName = nullptr;
 HWND g_editProfProc = nullptr;
+HWND g_editMacroName = nullptr;
 
 AppConfig g_cfg;
 HookEngine g_engine;
@@ -193,6 +218,13 @@ bool g_pulseActive = false;
 bool g_pulseTriggered = false;
 bool g_showMoreClicks = false;
 int g_editProfIdx = 0;
+int g_editMacroIdx = 0;
+bool g_recordMouseButtons = true;
+bool g_recordMouseMove = true;
+float g_macroStepsScrollY = 0.0f;
+float g_macroStepsMaxScroll = 0.0f;
+std::atomic<bool> g_macroStop{ false };
+std::atomic<bool> g_macroPlaying{ false };
 ScrollTriggerMode g_defaultScrollMode = ScrollTriggerMode::RightButtonChord;
 
 // Live Windows mouse state (read-only on startup!)
@@ -473,7 +505,7 @@ LRESULT CALLBACK ToastProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // ──────────────────────────────────────────────────────────────────────────
 //  Popup Pickers (Preset & Scroll Trigger Mode)
 // ──────────────────────────────────────────────────────────────────────────
-bool PickPresetMenu(PresetId& outId) {
+bool PickActionMenu(ActionDef& outAction) {
     HMENU root = CreatePopupMenu();
     const auto& presets = GetPresets();
     std::vector<std::wstring> cats;
@@ -498,11 +530,27 @@ bool PickPresetMenu(PresetId& outId) {
     for (size_t c = 0; c < cats.size(); ++c)
         AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(subMenus[c]), cats[c].c_str());
 
+    if (!g_cfg.macros.empty()) {
+        AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
+        HMENU macMenu = CreatePopupMenu();
+        for (size_t i = 0; i < g_cfg.macros.size(); ++i) {
+            AppendMenuW(macMenu, MF_STRING, 1000 + static_cast<UINT>(i), g_cfg.macros[i].name.c_str());
+        }
+        AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(macMenu), L"Macros");
+    }
+
     POINT pt{}; GetCursorPos(&pt);
     UINT cmd = TrackPopupMenu(root, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTBUTTON, pt.x, pt.y, 0, g_mainWnd, nullptr);
     DestroyMenu(root);
     if (cmd >= 100 && cmd < 100 + presets.size()) {
-        outId = presets[cmd - 100].id;
+        outAction.type = ActionType::Preset;
+        outAction.preset = presets[cmd - 100].id;
+        outAction.argument.clear();
+        return true;
+    }
+    if (cmd >= 1000 && cmd < 1000 + g_cfg.macros.size()) {
+        outAction.type = ActionType::Macro;
+        outAction.argument = g_cfg.macros[cmd - 1000].name;
         return true;
     }
     return false;
@@ -1162,29 +1210,182 @@ void DrawScrollSpeedView(Graphics& g, float x, float y, float w, float h) {
 // ──────────────────────────────────────────────────────────────────────────
 //  View 3: Macros (MacrosView.xaml)
 // ──────────────────────────────────────────────────────────────────────────
+void SyncMacroEditBox() {
+    if (g_cfg.macros.empty()) {
+        g_loading = true;
+        if (g_editMacroName) SetWindowTextW(g_editMacroName, L"");
+        g_loading = false;
+        return;
+    }
+    g_editMacroIdx = std::clamp(g_editMacroIdx, 0, static_cast<int>(g_cfg.macros.size()) - 1);
+    g_loading = true;
+    if (g_editMacroName) SetWindowTextW(g_editMacroName, g_cfg.macros[g_editMacroIdx].name.c_str());
+    g_loading = false;
+}
+
 void DrawMacrosView(Graphics& g, float x, float y, float w, float h) {
     float cx = x + 26.0f, cw = w - 52.0f, cy = y + 14.0f;
     DrawStr(g, L"Macro Recorder & Editor", RectF(cx, cy, 480, 30), 22.0f, FontStyleBold, kTextPrimary);
     DrawStr(g, L"Record keyboard & mouse sequences and bind them to any mouse button or scroll chord.",
-            RectF(cx, cy + 31, 680, 18), 12.5f, FontStyleRegular, kTextSecondary);
+            RectF(cx, cy + 31, cw - 120, 18), 12.5f, FontStyleRegular, kTextSecondary);
 
-    float colY = cy + 68.0f;
-    float cardH = (std::min)(460.0f, h - (colY - y) - 24.0f);
-    DrawRoundBox(g, RectF(cx, colY, 260, cardH), 14.0f, kBgSurface, kBorderSubtle, 1.0f);
-    DrawStr(g, L"Saved Macros", RectF(cx + 18, colY + 16, 200, 22), 15.0f, FontStyleBold, kTextPrimary);
-    RectF emptyList(cx + 18, colY + 50, 224, cardH - 72);
-    DrawRoundBox(g, emptyList, 9.0f, kBgInput, kBorderSubtle, 1.0f);
-    DrawStr(g, L"No recorded macros yet.\n\nUse the 38 built-in presets\nin Buttons for instant\nshortcuts.",
-            emptyList, 12.0f, FontStyleRegular, kTextMuted, StringAlignmentCenter, StringAlignmentCenter, true);
+    float tbY = cy + 62.0f;
+    DrawButton(g, RectF(cx, tbY, 114, 32), L"+ New Macro", HK_MAC_NEW, 0, true, false, 12.0f);
+    DrawButton(g, RectF(cx + 122, tbY, 90, 32), L"Duplicate", HK_MAC_DUP, 0, false, false, 12.0f);
+    DrawButton(g, RectF(cx + 220, tbY, 76, 32), L"Delete", HK_MAC_DEL, 0, false, true, 12.0f);
 
-    float rx = cx + 278.0f;
-    float rw = cw - 278.0f;
+    float colY = tbY + 46.0f;
+    float cardH = (std::min)(520.0f, h - (colY - y) - 24.0f);
+    float leftW = 268.0f;
+
+    // Left Card: Saved Macros
+    DrawRoundBox(g, RectF(cx, colY, leftW, cardH), 14.0f, kBgSurface, kBorderSubtle, 1.0f);
+    DrawStr(g, L"Saved Macros", RectF(cx + 16, colY + 14, 200, 22), 14.5f, FontStyleBold, kTextPrimary);
+
+    if (g_cfg.macros.empty()) {
+        RectF emptyList(cx + 14, colY + 46, leftW - 28, cardH - 64);
+        DrawRoundBox(g, emptyList, 9.0f, kBgInput, kBorderSubtle, 1.0f);
+        DrawStr(g, L"No saved macros yet.\n\nClick '+ New Macro' to\nrecord your first sequence.",
+                emptyList, 12.0f, FontStyleRegular, kTextMuted, StringAlignmentCenter, StringAlignmentCenter, true);
+    } else {
+        float my = colY + 44.0f;
+        for (size_t i = 0; i < g_cfg.macros.size(); ++i) {
+            if (my + 52.0f > colY + cardH - 10.0f) break;
+            const auto& mac = g_cfg.macros[i];
+            RectF item(cx + 12, my, leftW - 24, 52);
+            bool sel = (static_cast<int>(i) == g_editMacroIdx);
+            bool hov = IsHovered(HK_MAC_ITEM, static_cast<int>(i));
+            DrawRoundBox(g, item, 9.0f,
+                         sel ? kAccentSoft : (hov ? kBgSurfaceHover : kBgInput),
+                         sel ? kAccent : kBorderSubtle, 1.0f);
+            DrawStr(g, mac.name, RectF(item.X + 12, item.Y + 8, item.Width - 78, 19), 12.5f, FontStyleBold, kTextPrimary);
+            std::wstring sub = std::to_wstring(mac.repeatCount) + L"× repeat";
+            DrawStr(g, sub, RectF(item.X + 12, item.Y + 28, item.Width - 78, 16), 10.5f, FontStyleRegular, kTextMuted);
+
+            RectF cnt(item.X + item.Width - 62, item.Y + 15, 50, 22);
+            DrawRoundBox(g, cnt, 6.0f, kBgElevated, Color(0, 0, 0, 0), 0.0f);
+            DrawStr(g, std::to_wstring(mac.steps.size()) + L" stp", cnt, 10.5f, FontStyleBold, kAccentHover, StringAlignmentCenter);
+            AddHit(item, HK_MAC_ITEM, static_cast<int>(i));
+            my += 58.0f;
+        }
+    }
+
+    // Right Card: Macro Editor
+    float rx = cx + leftW + 18.0f;
+    float rw = cw - leftW - 18.0f;
     DrawRoundBox(g, RectF(rx, colY, rw, cardH), 14.0f, kBgSurface, kBorderSubtle, 1.0f);
-    DrawStr(g, L"Lightweight Native Engine", RectF(rx + 24, colY + 26, rw - 48, 24), 16.0f, FontStyleBold, kTextPrimary);
-    DrawStr(g, L"This native C++ build prioritizes instant startup, zero .NET runtime overhead, and ultra-low memory usage (~3 MB RAM).\n\n"
-               L"Full multi-step macro recording is planned for a future native release. Meanwhile, every editing, browser, window, and media shortcut is ready right now in the Buttons tab.",
-            RectF(rx + 24, colY + 62, rw - 48, 130), 12.5f, FontStyleRegular, kTextSecondary, StringAlignmentNear, StringAlignmentNear, true);
-    DrawButton(g, RectF(rx + 24, colY + 184, 152, 34), L"Go to Buttons →", HK_NAV, static_cast<int>(NavPage::Buttons), true);
+
+    if (g_cfg.macros.empty()) {
+        DrawStr(g, L"Select or create a macro", RectF(rx + 24, colY + 34, rw - 48, 24), 16.0f, FontStyleBold, kTextPrimary);
+        DrawStr(g, L"Once you record a macro, you can assign it to any mouse button click, hold, or scroll chord from the Buttons tab under the 'Macros' submenu.\n\n"
+                   L"Tip: Press Ctrl + Alt + P at any time to stop a running macro.",
+                RectF(rx + 24, colY + 70, rw - 48, 110), 12.5f, FontStyleRegular, kTextSecondary, StringAlignmentNear, StringAlignmentNear, true);
+        DrawButton(g, RectF(rx + 24, colY + 178, 148, 34), L"+ Create Macro", HK_MAC_NEW, 0, true);
+        return;
+    }
+
+    g_editMacroIdx = std::clamp(g_editMacroIdx, 0, static_cast<int>(g_cfg.macros.size()) - 1);
+    auto& mac = g_cfg.macros[g_editMacroIdx];
+    bool recording = g_engine.IsRecording();
+
+    // Name edit box row
+    DrawStr(g, L"Macro Name", RectF(rx + 20, colY + 14, 180, 16), 11.5f, FontStyleRegular, kTextSecondary);
+    float nameW = (std::max)(160.0f, rw - 160.0f);
+    DrawRoundBox(g, RectF(rx + 20, colY + 34, nameW, 32), 8.0f, kBgInput, kBorderSubtle, 1.0f);
+    SetWindowPos(g_editMacroName, nullptr, Dp(rx + 30), Dp(colY + 40), Dp(nameW - 20), Dp(20), SWP_NOZORDER);
+    DrawButton(g, RectF(rx + 28 + nameW, colY + 34, 112, 32), L"Save Name", HK_MAC_SAVE_NAME, 0, false, false, 12.0f);
+
+    // Transport bar: Record / Stop, Play, Clear
+    float actY = colY + 78.0f;
+    RectF recBtn(rx + 20, actY, 152, 34);
+    bool recHov = IsHovered(HK_MAC_RECORD);
+    if (recording) {
+        DrawRoundBox(g, recBtn, 8.0f, recHov ? Hex(0xF8, 0x71, 0x71) : kDanger, Color(0, 0, 0, 0), 0.0f);
+        DrawStr(g, L"■ Stop (" + std::to_wstring(g_engine.RecordedStepCount()) + L")", recBtn, 12.0f, FontStyleBold, Color(255, 255, 255), StringAlignmentCenter);
+        AddHit(recBtn, HK_MAC_RECORD);
+    } else {
+        DrawRoundBox(g, recBtn, 8.0f, recHov ? kDangerSoft : kBgSurfaceHover, kDanger, 1.0f);
+        DrawStr(g, L"● Record Macro", recBtn, 12.0f, FontStyleBold, kDanger, StringAlignmentCenter);
+        AddHit(recBtn, HK_MAC_RECORD);
+    }
+    DrawButton(g, RectF(rx + 182, actY, 108, 34), L"▶ Test Play", HK_MAC_PLAY, 0, true, false, 12.0f);
+    DrawButton(g, RectF(rx + 300, actY, 102, 34), L"Clear Steps", HK_MAC_CLEAR, 0, false, true, 12.0f);
+
+    // Options row (clean, non-overlapping layout at all window widths)
+    float optY = actY + 46.0f;
+    DrawToggleRow(g, rx + 20, optY, 152, L"Recorded delays", mac.useOriginalDelays, HK_MAC_TOGGLE_DELAYS);
+    DrawToggleRow(g, rx + 182, optY, 134, L"Mouse clicks", g_recordMouseButtons, HK_MAC_TOGGLE_MOUSE);
+    DrawToggleRow(g, rx + 326, optY, 138, L"Cursor moves", g_recordMouseMove, HK_MAC_TOGGLE_MOVE);
+
+    // Steps header + Repeat control + quick-add delays
+    float listHeaderY = optY + 38.0f;
+    DrawStr(g, L"Steps (" + std::to_wstring(mac.steps.size()) + L")",
+            RectF(rx + 20, listHeaderY, 108, 24), 13.5f, FontStyleBold, kTextPrimary);
+
+    float repX = rx + 182.0f;
+    DrawStr(g, L"Repeat:", RectF(repX - 50, listHeaderY, 48, 24), 11.5f, FontStyleRegular, kTextSecondary, StringAlignmentFar);
+    DrawButton(g, RectF(repX, listHeaderY, 26, 24), L"−", HK_MAC_REPEAT_DEC, 0, false, false, 13.0f);
+    DrawStr(g, std::to_wstring(mac.repeatCount) + L"×", RectF(repX + 28, listHeaderY, 34, 24), 12.0f, FontStyleBold, kTextPrimary, StringAlignmentCenter);
+    DrawButton(g, RectF(repX + 64, listHeaderY, 26, 24), L"+", HK_MAC_REPEAT_INC, 0, false, false, 13.0f);
+
+    DrawButton(g, RectF(rx + rw - 236, listHeaderY, 104, 24), L"+ Wait 100ms", HK_MAC_ADD_DELAY_100, 0, false, false, 11.0f);
+    DrawButton(g, RectF(rx + rw - 124, listHeaderY, 104, 24), L"+ Wait 500ms", HK_MAC_ADD_DELAY_500, 0, false, false, 11.0f);
+
+    // Scrollable steps list
+    float listY = listHeaderY + 28.0f;
+    float listH = (colY + cardH) - listY - 16.0f;
+    RectF listBox(rx + 20, listY, rw - 40, listH);
+    DrawRoundBox(g, listBox, 10.0f, kBgInput, kBorderSubtle, 1.0f);
+
+    if (recording) {
+        DrawStr(g, L"Recording in progress...\nPress keys, move or click your mouse.\nPress Esc (or click Stop) to finish.",
+                listBox, 12.5f, FontStyleBold, kDanger, StringAlignmentCenter, StringAlignmentCenter, true);
+        g_macroStepsMaxScroll = 0.0f;
+    } else if (mac.steps.empty()) {
+        DrawStr(g, L"No steps recorded yet.\nClick '● Record Macro' above to capture keystrokes and clicks.",
+                listBox, 12.0f, FontStyleRegular, kTextMuted, StringAlignmentCenter, StringAlignmentCenter, true);
+        g_macroStepsMaxScroll = 0.0f;
+    } else {
+        Region oldClip;
+        g.GetClip(&oldClip);
+        g.SetClip(RectF(listBox.X + 2, listBox.Y + 2, listBox.Width - 4, listBox.Height - 4));
+
+        float rowH = 34.0f;
+        float totalH = mac.steps.size() * rowH + 10.0f;
+        g_macroStepsMaxScroll = (std::max)(0.0f, totalH - listBox.Height);
+        g_macroStepsScrollY = std::clamp(g_macroStepsScrollY, 0.0f, g_macroStepsMaxScroll);
+
+        float sy = listBox.Y + 6.0f - g_macroStepsScrollY;
+        for (size_t i = 0; i < mac.steps.size(); ++i) {
+            if (sy + rowH >= listBox.Y && sy <= listBox.Y + listBox.Height) {
+                const auto& st = mac.steps[i];
+                RectF sr(listBox.X + 8, sy, listBox.Width - 16, rowH - 4);
+                DrawRoundBox(g, sr, 6.0f, kBgSurface, kBorderSubtle, 0.8f);
+
+                DrawStr(g, std::to_wstring(i + 1), RectF(sr.X + 8, sr.Y, 26, sr.Height), 11.0f, FontStyleRegular, kTextMuted);
+
+                const wchar_t* tag = L"STEP";
+                Color tagBg = kBgElevated;
+                Color tagFg = kTextSecondary;
+                switch (st.type) {
+                    case MacroStepType::KeyDown:   tag = L"KEY ↓"; tagBg = kAccentSoft;  tagFg = kAccentHover; break;
+                    case MacroStepType::KeyUp:     tag = L"KEY ↑"; tagBg = kBgElevated;  tagFg = kTextSecondary; break;
+                    case MacroStepType::MouseDown: tag = L"BTN ↓"; tagBg = kSuccessSoft; tagFg = kSuccess; break;
+                    case MacroStepType::MouseUp:   tag = L"BTN ↑"; tagBg = kBgElevated;  tagFg = kTextSecondary; break;
+                    case MacroStepType::Delay:     tag = L"WAIT";  tagBg = kWarningSoft; tagFg = kWarning; break;
+                    case MacroStepType::MouseMove: tag = L"MOVE";  tagBg = Hex(0x16, 0x33, 0x3B); tagFg = Hex(0x22, 0xD3, 0xEE); break;
+                }
+                RectF badge(sr.X + 36, sr.Y + 4, 58, sr.Height - 8);
+                DrawRoundBox(g, badge, 5.0f, tagBg, Color(0, 0, 0, 0), 0.0f);
+                DrawStr(g, tag, badge, 10.0f, FontStyleBold, tagFg, StringAlignmentCenter);
+
+                DrawStr(g, st.ToString(), RectF(sr.X + 104, sr.Y, sr.Width - 144, sr.Height), 12.0f, FontStyleRegular, kTextPrimary);
+                DrawButton(g, RectF(sr.X + sr.Width - 30, sr.Y + 3, 24, sr.Height - 6), L"✕", HK_MAC_STEP_DEL, static_cast<int>(i), false, true, 10.5f);
+            }
+            sy += rowH;
+        }
+        g.SetClip(&oldClip);
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -1340,10 +1541,12 @@ void DrawSettingsView(Graphics& g, float x, float y, float w, float h) {
 void UpdateNativeEditVisibility() {
     bool showSandbox = (g_page == NavPage::ScrollSpeed);
     bool showProf = (g_page == NavPage::Profiles);
+    bool showMacro = (g_page == NavPage::Macros && !g_cfg.macros.empty());
     ShowWindow(g_editSandbox1, showSandbox ? SW_SHOW : SW_HIDE);
     ShowWindow(g_editSandbox2, showSandbox ? SW_SHOW : SW_HIDE);
     ShowWindow(g_editProfName, showProf ? SW_SHOW : SW_HIDE);
     ShowWindow(g_editProfProc, showProf ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_editMacroName, showMacro ? SW_SHOW : SW_HIDE);
 }
 
 void PaintMainWindow(HWND hwnd, HDC hdc) {
@@ -1465,6 +1668,7 @@ void HandleHitClick(const HitRect& h, float mx) {
             g_page = static_cast<NavPage>(h.param);
             if (g_page == NavPage::ScrollSpeed) ReadLiveWindowsMouse();
             if (g_page == NavPage::Profiles) SyncProfileEditBoxes();
+            if (g_page == NavPage::Macros) SyncMacroEditBox();
             UpdateNativeEditVisibility();
             InvalidateMain();
             break;
@@ -1490,14 +1694,13 @@ void HandleHitClick(const HitRect& h, float mx) {
             InvalidateMain();
             break;
         case HK_ADD_SCROLL: {
-            PresetId pid = PresetId::Copy;
-            if (PickPresetMenu(pid)) {
+            ActionDef picked;
+            if (PickActionMenu(picked)) {
                 ButtonMapping m;
                 m.button = g_selectedTarget;
                 m.cadence = ClickCadence::Single;
                 m.scrollMode = g_defaultScrollMode;
-                m.action.type = ActionType::Preset;
-                m.action.preset = pid;
+                m.action = picked;
                 m.enabled = true;
                 ap.mappings.push_back(m);
                 SaveAll();
@@ -1517,10 +1720,9 @@ void HandleHitClick(const HitRect& h, float mx) {
             break;
         case HK_SCR_ROW_ACTION:
             if (h.param >= 0 && h.param < static_cast<int>(ap.mappings.size())) {
-                PresetId pid;
-                if (PickPresetMenu(pid)) {
-                    ap.mappings[h.param].action.type = ActionType::Preset;
-                    ap.mappings[h.param].action.preset = pid;
+                ActionDef picked;
+                if (PickActionMenu(picked)) {
+                    ap.mappings[h.param].action = picked;
                     SaveAll();
                     InvalidateMain();
                 }
@@ -1534,14 +1736,13 @@ void HandleHitClick(const HitRect& h, float mx) {
             }
             break;
         case HK_BTN_ROW_ACTION: {
-            PresetId pid;
-            if (PickPresetMenu(pid)) {
+            ActionDef picked;
+            if (PickActionMenu(picked)) {
                 auto cad = static_cast<ClickCadence>(h.param);
                 bool updated = false;
                 for (auto& m : ap.mappings) {
                     if (m.button == g_selectedTarget && m.cadence == cad) {
-                        m.action.type = ActionType::Preset;
-                        m.action.preset = pid;
+                        m.action = picked;
                         m.enabled = true;
                         updated = true;
                         break;
@@ -1551,8 +1752,7 @@ void HandleHitClick(const HitRect& h, float mx) {
                     ButtonMapping m;
                     m.button = g_selectedTarget;
                     m.cadence = cad;
-                    m.action.type = ActionType::Preset;
-                    m.action.preset = pid;
+                    m.action = picked;
                     m.enabled = true;
                     ap.mappings.push_back(m);
                 }
@@ -1673,6 +1873,174 @@ void HandleHitClick(const HitRect& h, float mx) {
                 InvalidateMain();
             }
             break;
+        case HK_MAC_NEW: {
+            MacroDef m;
+            m.name = L"Macro " + std::to_wstring(g_cfg.macros.size() + 1);
+            g_cfg.macros.push_back(m);
+            g_editMacroIdx = static_cast<int>(g_cfg.macros.size()) - 1;
+            g_macroStepsScrollY = 0.0f;
+            SaveAll();
+            SyncMacroEditBox();
+            UpdateNativeEditVisibility();
+            InvalidateMain();
+            break;
+        }
+        case HK_MAC_DUP:
+            if (!g_cfg.macros.empty()) {
+                MacroDef copy = g_cfg.macros[g_editMacroIdx];
+                copy.name += L" (Copy)";
+                g_cfg.macros.push_back(copy);
+                g_editMacroIdx = static_cast<int>(g_cfg.macros.size()) - 1;
+                SaveAll();
+                SyncMacroEditBox();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_DEL:
+            if (!g_cfg.macros.empty()) {
+                if (g_engine.IsRecording()) {
+                    g_engine.StopRecording();
+                    EdgeGlow::SetMode(EdgeGlow::Mode::Off);
+                }
+                g_cfg.macros.erase(g_cfg.macros.begin() + g_editMacroIdx);
+                g_editMacroIdx = g_cfg.macros.empty() ? 0 : std::clamp(g_editMacroIdx, 0, static_cast<int>(g_cfg.macros.size()) - 1);
+                g_macroStepsScrollY = 0.0f;
+                SaveAll();
+                SyncMacroEditBox();
+                UpdateNativeEditVisibility();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_ITEM:
+            g_editMacroIdx = h.param;
+            g_macroStepsScrollY = 0.0f;
+            SyncMacroEditBox();
+            InvalidateMain();
+            break;
+        case HK_MAC_SAVE_NAME:
+            if (!g_cfg.macros.empty()) {
+                wchar_t buf[256]{};
+                GetWindowTextW(g_editMacroName, buf, 256);
+                std::wstring oldName = g_cfg.macros[g_editMacroIdx].name;
+                std::wstring newName = buf[0] ? buf : oldName;
+                for (auto& ch : newName)
+                    if (ch == L'|' || ch == L';') ch = L' ';
+                g_cfg.macros[g_editMacroIdx].name = newName;
+                // Keep existing profile bindings in sync on rename
+                for (auto& p : g_cfg.profiles)
+                    for (auto& map : p.mappings)
+                        if (map.action.type == ActionType::Macro && map.action.argument == oldName)
+                            map.action.argument = newName;
+                SaveAll();
+                ShowToast(L"Macro renamed");
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_RECORD:
+            if (!g_cfg.macros.empty()) {
+                if (!g_engine.IsRecording()) {
+                    g_engine.StartRecording(g_recordMouseButtons, g_recordMouseMove);
+                    EdgeGlow::SetMode(EdgeGlow::Mode::Recording);
+                    ShowToast(L"Recording macro... Press Esc to stop");
+                } else {
+                    auto steps = g_engine.StopRecording();
+                    EdgeGlow::SetMode(EdgeGlow::Mode::Off);
+                    // Strip trailing Left MouseDown (plus its preceding MouseMove/Delay) from clicking the Stop button
+                    if (!steps.empty() && steps.back().type == MacroStepType::MouseDown
+                        && steps.back().code == static_cast<int>(MouseTarget::Left)) {
+                        steps.pop_back();
+                        if (!steps.empty() && steps.back().type == MacroStepType::MouseMove)
+                            steps.pop_back();
+                        if (!steps.empty() && steps.back().type == MacroStepType::Delay)
+                            steps.pop_back();
+                    }
+                    g_cfg.macros[g_editMacroIdx].steps = std::move(steps);
+                    g_macroStepsScrollY = 0.0f;
+                    SaveAll();
+                    ShowToast(L"Recorded " + std::to_wstring(g_cfg.macros[g_editMacroIdx].steps.size()) + L" steps");
+                }
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_PLAY:
+            if (!g_cfg.macros.empty()) {
+                if (g_cfg.macros[g_editMacroIdx].steps.empty()) {
+                    ShowToast(L"No steps recorded — click Record Macro first");
+                    break;
+                }
+                MacroDef copy = g_cfg.macros[g_editMacroIdx];
+                g_macroStop.store(false);
+                std::thread([copy]() {
+                    Sleep(200);
+                    g_macroPlaying.store(true);
+                    g_engine.SetMacroPlaying(true);
+                    PostMessageW(g_mainWnd, WM_EDGE_GLOW, static_cast<WPARAM>(EdgeGlow::Mode::Playing), 0);
+                    InputSender::PlayMacro(copy, &g_macroStop);
+                    g_engine.SetMacroPlaying(false);
+                    g_macroPlaying.store(false);
+                    PostMessageW(g_mainWnd, WM_EDGE_GLOW, static_cast<WPARAM>(EdgeGlow::Mode::Off), 0);
+                }).detach();
+                ShowToast(L"Playing: " + copy.name + L" (Esc to stop)");
+            }
+            break;
+        case HK_MAC_CLEAR:
+            if (!g_cfg.macros.empty()) {
+                g_cfg.macros[g_editMacroIdx].steps.clear();
+                g_macroStepsScrollY = 0.0f;
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_TOGGLE_DELAYS:
+            if (!g_cfg.macros.empty()) {
+                g_cfg.macros[g_editMacroIdx].useOriginalDelays = !g_cfg.macros[g_editMacroIdx].useOriginalDelays;
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_TOGGLE_MOUSE:
+            g_recordMouseButtons = !g_recordMouseButtons;
+            InvalidateMain();
+            break;
+        case HK_MAC_TOGGLE_MOVE:
+            g_recordMouseMove = !g_recordMouseMove;
+            InvalidateMain();
+            break;
+        case HK_MAC_REPEAT_DEC:
+            if (!g_cfg.macros.empty() && g_cfg.macros[g_editMacroIdx].repeatCount > 1) {
+                --g_cfg.macros[g_editMacroIdx].repeatCount;
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_REPEAT_INC:
+            if (!g_cfg.macros.empty() && g_cfg.macros[g_editMacroIdx].repeatCount < 20) {
+                ++g_cfg.macros[g_editMacroIdx].repeatCount;
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_ADD_DELAY_100:
+            if (!g_cfg.macros.empty()) {
+                g_cfg.macros[g_editMacroIdx].steps.push_back({ MacroStepType::Delay, 0, 100 });
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_ADD_DELAY_500:
+            if (!g_cfg.macros.empty()) {
+                g_cfg.macros[g_editMacroIdx].steps.push_back({ MacroStepType::Delay, 0, 500 });
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
+        case HK_MAC_STEP_DEL:
+            if (!g_cfg.macros.empty() && h.param >= 0 && h.param < static_cast<int>(g_cfg.macros[g_editMacroIdx].steps.size())) {
+                g_cfg.macros[g_editMacroIdx].steps.erase(g_cfg.macros[g_editMacroIdx].steps.begin() + h.param);
+                SaveAll();
+                InvalidateMain();
+            }
+            break;
         case HK_SET_DEF_MODE: {
             ScrollTriggerMode m;
             if (PickScrollModeMenu(m)) {
@@ -1759,6 +2127,20 @@ void ExecuteAction(const ActionDef& action, const std::wstring& label) {
         SystemCtrl::LaunchTarget(action.argument);
     } else if (action.type == ActionType::TypeText) {
         InputSender::SendText(action.argument);
+    } else if (action.type == ActionType::Macro) {
+        for (const auto& mac : g_cfg.macros) {
+            if (mac.name == action.argument) {
+                g_macroStop.store(false);
+                g_macroPlaying.store(true);
+                g_engine.SetMacroPlaying(true);
+                PostMessageW(g_mainWnd, WM_EDGE_GLOW, static_cast<WPARAM>(EdgeGlow::Mode::Playing), 0);
+                InputSender::PlayMacro(mac, &g_macroStop);
+                g_engine.SetMacroPlaying(false);
+                g_macroPlaying.store(false);
+                PostMessageW(g_mainWnd, WM_EDGE_GLOW, static_cast<WPARAM>(EdgeGlow::Mode::Off), 0);
+                break;
+            }
+        }
     }
     auto* msgCopy = new std::wstring(label);
     PostMessageW(g_mainWnd, WM_TOAST_SHOW, 0, reinterpret_cast<LPARAM>(msgCopy));
@@ -1820,6 +2202,7 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_editSandbox2 = makeEdit(L"Paste here with Right-Click + Scroll Down", ID_EDIT_SANDBOX2);
             g_editProfName = makeEdit(L"", ID_EDIT_PROF_NAME);
             g_editProfProc = makeEdit(L"", ID_EDIT_PROF_PROC);
+            g_editMacroName = makeEdit(L"", ID_EDIT_MACRO_NAME);
             ReadLiveWindowsMouse();
             g_loading = false;
             return 0;
@@ -1916,6 +2299,9 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (g_page == NavPage::Settings && g_settingsMaxScroll > 0.0f) {
                 g_settingsScrollY = std::clamp(g_settingsScrollY - (delta > 0 ? 40.0f : -40.0f), 0.0f, g_settingsMaxScroll);
                 InvalidateMain();
+            } else if (g_page == NavPage::Macros && g_macroStepsMaxScroll > 0.0f) {
+                g_macroStepsScrollY = std::clamp(g_macroStepsScrollY - (delta > 0 ? 34.0f : -34.0f), 0.0f, g_macroStepsMaxScroll);
+                InvalidateMain();
             }
             return 0;
         }
@@ -1946,10 +2332,34 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_TOGGLE_ENGINE:
+            g_macroStop.store(true);
             g_cfg.remappingEnabled = !g_cfg.remappingEnabled;
             SaveAll();
             ShowToast(g_cfg.remappingEnabled ? L"ClickShift Active" : L"ClickShift Paused");
             InvalidateMain();
+            return 0;
+        case WM_MACRO_REC_UPD:
+            if (g_page == NavPage::Macros) InvalidateMain();
+            return 0;
+        case WM_MACRO_ESC_STOP:
+            if (wp == 1 && !g_cfg.macros.empty()) {
+                // Recording stopped via Esc
+                auto steps = g_engine.StopRecording();
+                EdgeGlow::SetMode(EdgeGlow::Mode::Off);
+                g_cfg.macros[g_editMacroIdx].steps = std::move(steps);
+                g_macroStepsScrollY = 0.0f;
+                SaveAll();
+                ShowToast(L"Recording stopped (Esc) — " + std::to_wstring(g_cfg.macros[g_editMacroIdx].steps.size()) + L" steps");
+                InvalidateMain();
+            } else if (wp == 2) {
+                g_macroStop.store(true);
+                g_engine.SetMacroPlaying(false);
+                EdgeGlow::SetMode(EdgeGlow::Mode::Off);
+                ShowToast(L"Macro stopped (Esc)");
+            }
+            return 0;
+        case WM_EDGE_GLOW:
+            EdgeGlow::SetMode(static_cast<EdgeGlow::Mode>(wp));
             return 0;
         case WM_PROFILE_SWITCH:
             g_cfg.activeProfileIndex = static_cast<int>(wp);
@@ -2037,6 +2447,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
         L"ClickShiftToastWnd", L"", WS_POPUP, 0, 0, 220, 40,
         nullptr, nullptr, hInst, nullptr);
 
+    EdgeGlow::Init(hInst);
+
     // Tray icon
     g_nid.cbSize = sizeof(g_nid);
     g_nid.hWnd = g_mainWnd;
@@ -2053,6 +2465,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     g_engine.onPulse = [](MouseTarget t, bool triggered) {
         if (g_mainWnd && IsWindowVisible(g_mainWnd))
             PostMessageW(g_mainWnd, WM_PULSE_ZONE, static_cast<WPARAM>(t), triggered ? 1 : 0);
+    };
+    g_engine.onRecordUpdated = []() {
+        if (g_mainWnd && IsWindowVisible(g_mainWnd))
+            PostMessageW(g_mainWnd, WM_MACRO_REC_UPD, 0, 0);
+    };
+    g_engine.onEscapePressed = []() -> bool {
+        if (g_engine.IsRecording()) {
+            PostMessageW(g_mainWnd, WM_MACRO_ESC_STOP, 1, 0);
+            return true;
+        }
+        if (g_macroPlaying.load()) {
+            g_macroStop.store(true);
+            PostMessageW(g_mainWnd, WM_MACRO_ESC_STOP, 2, 0);
+            return true;
+        }
+        return false;
     };
     g_engine.UpdateConfig(g_cfg, ActiveProfile());
     g_engine.Start();
@@ -2072,6 +2500,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
 
     if (g_winEventHook) UnhookWinEvent(g_winEventHook);
     g_engine.Stop();
+    EdgeGlow::Shutdown();
     ConfigStore::Save(g_cfg);
 
     GdiplusShutdown(g_gdiplusToken);

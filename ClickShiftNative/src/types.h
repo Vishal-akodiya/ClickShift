@@ -50,7 +50,34 @@ enum class ActionType : int {
     Preset = 1,
     CustomHotkey = 2,
     OpenUrlOrApp = 3,
-    TypeText = 4
+    TypeText = 4,
+    Macro = 5
+};
+
+enum class MacroStepType : int {
+    KeyDown = 0,
+    KeyUp = 1,
+    MouseDown = 2,
+    MouseUp = 3,
+    Delay = 4,
+    MouseMove = 5
+};
+
+struct MacroStep {
+    MacroStepType type = MacroStepType::Delay;
+    int code = 0;     // VK code for keyboard, MouseTarget index for mouse, X for MouseMove
+    int delayMs = 0;  // Duration in ms for Delay steps
+    int y = 0;        // Y coordinate for MouseMove
+
+    std::wstring ToString() const;
+};
+
+struct MacroDef {
+    std::wstring name = L"New Macro";
+    std::vector<MacroStep> steps;
+    int repeatCount = 1;
+    bool useOriginalDelays = true;
+    int fixedDelayMs = 20;
 };
 
 enum class PresetId : int {
@@ -170,6 +197,7 @@ struct AppConfig {
     HotkeySpec panicHotkey{ true, true, false, false, 'P' };
     int activeProfileIndex = 0;
     std::vector<Profile> profiles;
+    std::vector<MacroDef> macros;
 };
 
 struct PresetInfo {

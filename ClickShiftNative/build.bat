@@ -29,7 +29,7 @@ if not "%VS_PATH%"=="" (
 
     echo Compiling C++ sources ^(/O2 /MT static runtime^)...
     cl /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-       src\main.cpp src\types.cpp src\config.cpp src\input_sender.cpp src\hook_engine.cpp src\system_ctrl.cpp ^
+       src\main.cpp src\types.cpp src\config.cpp src\input_sender.cpp src\hook_engine.cpp src\system_ctrl.cpp src\edge_glow.cpp ^
        build\app.res ^
        /Fe:..\publish_native\ClickShift.exe ^
        /Fo:build\ ^
@@ -61,7 +61,7 @@ if errorlevel 1 goto :fail
 echo Compiling C++ sources ^(g++ -O2 -static -s^)...
 g++ -std=c++17 -O2 -Wall -municode -mwindows -static -static-libgcc -static-libstdc++ -s ^
     -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX ^
-    src\main.cpp src\types.cpp src\config.cpp src\input_sender.cpp src\hook_engine.cpp src\system_ctrl.cpp ^
+    src\main.cpp src\types.cpp src\config.cpp src\input_sender.cpp src\hook_engine.cpp src\system_ctrl.cpp src\edge_glow.cpp ^
     build\app_res.o ^
     -o ..\publish_native\ClickShift.exe ^
     -luser32 -lgdi32 -lgdiplus -lshell32 -lcomctl32 -ladvapi32 -ldwmapi -luxtheme -lole32

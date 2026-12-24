@@ -3,6 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 namespace cs {
 
@@ -18,6 +19,14 @@ public:
     std::function<void(const ActionDef&, const std::wstring&)> onAction;
     std::function<void()> onPanicHotkey;
     std::function<void(MouseTarget, bool)> onPulse;
+    std::function<void()> onRecordUpdated;
+    std::function<bool()> onEscapePressed;
+
+    void StartRecording(bool recordMouseButtons = true, bool recordMouseMove = true);
+    std::vector<MacroStep> StopRecording();
+    bool IsRecording() const { return _recording.load(); }
+    void SetMacroPlaying(bool playing) { _macroPlaying.store(playing); }
+    size_t RecordedStepCount() const;
 
 private:
     struct Snapshot {
@@ -68,6 +77,7 @@ private:
     void MarkChordConsumed(ScrollTriggerMode mode);
     void DispatchActionAsync(ActionDef action, std::wstring label, MouseTarget target);
     void SetDown(int idx, bool down);
+    void RecordStep(MacroStepType type, int code, int y = 0);
 
     HHOOK _mouseHook = nullptr;
     HHOOK _kbdHook = nullptr;
@@ -75,6 +85,17 @@ private:
     ButtonState _btnStates[5]{};
     WheelTracker _wheel[9]{};
     std::atomic<int> _downCount{ 0 };
+
+    std::atomic<bool> _recording{ false };
+    std::atomic<bool> _macroPlaying{ false };
+    bool _recordMouse = true;
+    bool _recordMouseMove = true;
+    ULONGLONG _lastRecordMs = 0;
+    ULONGLONG _lastMoveRecordMs = 0;
+    bool _hasLastMovePt = false;
+    POINT _lastMovePt{ 0, 0 };
+    mutable std::mutex _recMutex;
+    std::vector<MacroStep> _recorded;
 
     static HookEngine* s_instance;
 };

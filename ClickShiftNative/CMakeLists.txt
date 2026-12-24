@@ -17,6 +17,7 @@ add_executable(ClickShift WIN32
     src/input_sender.cpp
     src/hook_engine.cpp
     src/system_ctrl.cpp
+    src/edge_glow.cpp
     src/app.rc
 )
 

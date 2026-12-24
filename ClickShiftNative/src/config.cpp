@@ -77,6 +77,20 @@ static std::wstring ReadStr(const wchar_t* sec, const wchar_t* key, const wchar_
     return buf;
 }
 
+static std::wstring ReadStrLarge(const wchar_t* sec, const wchar_t* key, const wchar_t* def, const wchar_t* path) {
+    std::vector<wchar_t> buf(65536, L'\0');
+    GetPrivateProfileStringW(sec, key, def, buf.data(), static_cast<DWORD>(buf.size()), path);
+    return buf.data();
+}
+
+static std::wstring SanitizeMacroName(const std::wstring& name) {
+    std::wstring out = name;
+    for (auto& ch : out) {
+        if (ch == L'|' || ch == L';' || ch == L'\r' || ch == L'\n') ch = L' ';
+    }
+    return out.empty() ? L"Macro" : out;
+}
+
 static void WriteInt(const wchar_t* sec, const wchar_t* key, int val, const wchar_t* path) {
     WritePrivateProfileStringW(sec, key, std::to_wstring(val).c_str(), path);
 }
@@ -154,6 +168,40 @@ AppConfig Load() {
         cfg.profiles.push_back(p);
     }
 
+    int macroCount = ReadInt(L"Macros", L"Count", 0, path.c_str());
+    for (int i = 0; i < macroCount; ++i) {
+        std::wstring pfx = L"Macro" + std::to_wstring(i);
+        MacroDef mac;
+        mac.name = ReadStr(L"Macros", (pfx + L"Name").c_str(), L"Macro", path.c_str());
+        mac.repeatCount = ReadInt(L"Macros", (pfx + L"Repeat").c_str(), 1, path.c_str());
+        if (mac.repeatCount < 1) mac.repeatCount = 1;
+        if (mac.repeatCount > 20) mac.repeatCount = 20;
+        mac.useOriginalDelays = ReadInt(L"Macros", (pfx + L"UseDelays").c_str(), 1, path.c_str()) != 0;
+        mac.fixedDelayMs = ReadInt(L"Macros", (pfx + L"FixedDelay").c_str(), 20, path.c_str());
+        if (mac.fixedDelayMs < 0) mac.fixedDelayMs = 0;
+        if (mac.fixedDelayMs > 5000) mac.fixedDelayMs = 5000;
+
+        std::wstring rawSteps = ReadStrLarge(L"Macros", (pfx + L"Steps").c_str(), L"", path.c_str());
+        std::wstringstream ss(rawSteps);
+        std::wstring tok;
+        while (std::getline(ss, tok, L';')) {
+            if (tok.empty()) continue;
+            std::wstringstream ps(tok);
+            std::wstring p0, p1, p2, p3;
+            if (!std::getline(ps, p0, L',')) continue;
+            if (!std::getline(ps, p1, L',')) continue;
+            if (!std::getline(ps, p2, L',')) continue;
+            std::getline(ps, p3, L',');
+            MacroStep st;
+            st.type = static_cast<MacroStepType>(_wtoi(p0.c_str()));
+            st.code = _wtoi(p1.c_str());
+            st.delayMs = _wtoi(p2.c_str());
+            st.y = p3.empty() ? 0 : _wtoi(p3.c_str());
+            mac.steps.push_back(st);
+        }
+        cfg.macros.push_back(mac);
+    }
+
     cfg.activeProfileIndex = 0;
     return cfg;
 }
@@ -207,6 +255,28 @@ void Save(const AppConfig& cfg) {
                 + m.action.argument;
             WritePrivateProfileStringW(sec.c_str(), mkey.c_str(), val.c_str(), path.c_str());
         }
+    }
+
+    WriteInt(L"Macros", L"Count", static_cast<int>(cfg.macros.size()), path.c_str());
+    for (size_t i = 0; i < cfg.macros.size(); ++i) {
+        const auto& mac = cfg.macros[i];
+        std::wstring pfx = L"Macro" + std::to_wstring(i);
+        std::wstring cleanName = SanitizeMacroName(mac.name);
+        WritePrivateProfileStringW(L"Macros", (pfx + L"Name").c_str(), cleanName.c_str(), path.c_str());
+        WriteInt(L"Macros", (pfx + L"Repeat").c_str(), mac.repeatCount, path.c_str());
+        WriteInt(L"Macros", (pfx + L"UseDelays").c_str(), mac.useOriginalDelays ? 1 : 0, path.c_str());
+        WriteInt(L"Macros", (pfx + L"FixedDelay").c_str(), mac.fixedDelayMs, path.c_str());
+
+        std::wstring stepsStr;
+        for (size_t s = 0; s < mac.steps.size(); ++s) {
+            if (s > 0) stepsStr += L';';
+            const auto& st = mac.steps[s];
+            stepsStr += std::to_wstring(static_cast<int>(st.type)) + L","
+                      + std::to_wstring(st.code) + L","
+                      + std::to_wstring(st.delayMs) + L","
+                      + std::to_wstring(st.y);
+        }
+        WritePrivateProfileStringW(L"Macros", (pfx + L"Steps").c_str(), stepsStr.c_str(), path.c_str());
     }
 }
 

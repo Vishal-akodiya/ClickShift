@@ -28,6 +28,18 @@ std::wstring VirtualKeyName(int vk) {
         case VK_SNAPSHOT: return L"PrtScn";
         case VK_INSERT: return L"Insert";
         case VK_DELETE: return L"Delete";
+        case VK_LCONTROL: return L"LCtrl";
+        case VK_RCONTROL: return L"RCtrl";
+        case VK_CONTROL: return L"Ctrl";
+        case VK_LMENU: return L"LAlt";
+        case VK_RMENU: return L"RAlt";
+        case VK_MENU: return L"Alt";
+        case VK_LSHIFT: return L"LShift";
+        case VK_RSHIFT: return L"RShift";
+        case VK_SHIFT: return L"Shift";
+        case VK_LWIN: return L"LWin";
+        case VK_RWIN: return L"RWin";
+        case VK_CAPITAL: return L"CapsLock";
         case VK_OEM_PERIOD: return L".";
         case VK_VOLUME_MUTE: return L"Mute";
         case VK_VOLUME_DOWN: return L"Vol-";
@@ -112,6 +124,28 @@ const PresetInfo* FindPreset(PresetId id) {
     return nullptr;
 }
 
+std::wstring MacroStep::ToString() const {
+    switch (type) {
+        case MacroStepType::KeyDown: return L"Key Down: " + VirtualKeyName(code);
+        case MacroStepType::KeyUp:   return L"Key Up: " + VirtualKeyName(code);
+        case MacroStepType::MouseDown:
+            return std::wstring(L"Mouse Down: ") + TargetName(static_cast<MouseTarget>(code));
+        case MacroStepType::MouseUp:
+            return std::wstring(L"Mouse Up: ") + TargetName(static_cast<MouseTarget>(code));
+        case MacroStepType::Delay: {
+            wchar_t buf[32];
+            swprintf_s(buf, L"Wait %d ms", delayMs);
+            return buf;
+        }
+        case MacroStepType::MouseMove: {
+            wchar_t buf[48];
+            swprintf_s(buf, L"Move to (%d, %d)", code, y);
+            return buf;
+        }
+        default: return L"Step";
+    }
+}
+
 std::wstring ActionDef::Summary() const {
     switch (type) {
         case ActionType::Preset: {
@@ -121,6 +155,7 @@ std::wstring ActionDef::Summary() const {
         case ActionType::CustomHotkey: return hotkey.ToString();
         case ActionType::OpenUrlOrApp: return argument.empty() ? L"Launch" : argument;
         case ActionType::TypeText: return argument.empty() ? L"Type Text" : argument;
+        case ActionType::Macro: return argument.empty() ? L"Macro" : (L"Macro: " + argument);
         default: return L"None";
     }
 }
