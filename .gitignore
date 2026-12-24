@@ -1,0 +1,35 @@
+# Build outputs
+ClickShiftNative/build/
+publish_native/
+publish/
+build/
+out/
+cmake-build-*/
+
+# Compiled binaries & objects
+*.exe
+*.obj
+*.o
+*.res
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.dll
+
+# IDE / editor files
+.vscode/
+.vs/
+*.user
+*.suo
+*.sln.docstates
+CMakeUserPresets.json
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Runtime config / logs
+*.log
+*.ini
