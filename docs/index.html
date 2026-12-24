@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClickShift — Standalone Windows Mouse Button Remapper</title>
+  <meta
+    name="description"
+    content="ClickShift is a lightweight, standalone native Win32 C++ mouse button remapper for Windows with non-blocking scroll shortcuts, app auto-profiles, and zero dependencies."
+  />
+  <link rel="icon" href="assets/favicon.ico" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="#">
+        <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#2E7CF6" />
+          <rect x="20" y="13" width="24" height="38" rx="12" fill="none" stroke="#FFFFFF" stroke-width="4" />
+          <line x1="32" y1="22" x2="32" y2="30" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" />
+        </svg>
+        <span>ClickShift</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#security">Code Signing</a>
+        <a href="https://github.com/Vishal-akodiya/ClickShift" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <a
+        class="btn btn-primary btn-sm"
+        data-download-link
+        href="https://github.com/Vishal-akodiya/ClickShift/releases"
+      >
+        Download
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="pill">
+          <span class="pill-dot"></span>
+          <span>Free &amp; Open Source · MIT License · Native Win32 C++</span>
+        </div>
+
+        <h1>
+          Smarter mouse controls,<br />
+          <span class="gradient-text">zero bloat.</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          A lightweight, standalone Windows mouse button remapper with non-blocking scroll shortcuts,
+          multi-click &amp; hold actions, app auto-profiles, and a modern Dark Obsidian Fluent UI.
+        </p>
+
+        <div class="hero-actions">
+          <a
+            id="hero-download"
+            class="btn btn-primary"
+            data-download-link
+            href="https://github.com/Vishal-akodiya/ClickShift/releases"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="download-label">Download ClickShift for Windows</span>
+          </a>
+
+          <a
+            class="btn btn-secondary"
+            href="https://github.com/Vishal-akodiya/ClickShift"
+            target="_blank"
+            rel="noopener"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z" />
+            </svg>
+            <span>View Source</span>
+          </a>
+        </div>
+
+        <div id="release-meta" class="release-meta">
+          Windows 10 / 11 (x64) · ~1.2 MB standalone executable · No installer or runtime needed
+        </div>
+
+        <div class="trust-row">
+          <span class="trust-item">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            Zero dependencies
+          </span>
+          <span class="trust-item">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            No telemetry or cloud
+          </span>
+          <span class="trust-item">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            Code signing via SignPath Foundation
+          </span>
+        </div>
+
+        <div class="hero-preview">
+          <img
+            src="assets/buttons.png"
+            alt="ClickShift Buttons page showing interactive mouse diagram and multi-click mapping"
+            data-zoom="true"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built for everyday speed</h2>
+          <p>Everything you need to customize your mouse without breaking normal scrolling or dragging down Windows.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M5 9l7-7 7 7M5 15l7 7 7-7"/></svg>
+            </div>
+            <h3>Non-Blocking Scroll Shortcuts</h3>
+            <p>Hold Right-Click + Scroll to Copy/Paste, or use Wheel-Click, Back/Forward, Ctrl/Alt/Shift, or Double/Triple Flicks while keeping normal scrolling intact.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>
+            </div>
+            <h3>Interactive Mouse Diagram</h3>
+            <p>Click any button or wheel zone to assign 1×, 2×, 3×, Hold (plus expandable 4×/5×) actions from 38 built-in shortcut presets.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </div>
+            <h3>Scroll Feel &amp; Mouse Speed</h3>
+            <p>Fine-tune lines per notch, Super Scroll boost, reverse scroll, Shift+Scroll sideways, pointer speed, double-click speed, and hold delay.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </div>
+            <h3>App Auto-Profiles</h3>
+            <p>Automatically switch button mappings when you focus specific apps like Chrome, VS Code, or Photoshop — with create, duplicate, and instant switching.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="10" y1="9" x2="10" y2="15"/><line x1="14" y1="9" x2="14" y2="15"/></svg>
+            </div>
+            <h3>Tray Mode &amp; Instant Pause</h3>
+            <p>Start minimized to the system tray, get subtle HUD toast feedback when actions trigger, and pause/resume anytime with <strong>Ctrl + Alt + P</strong>.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <h3>Zero Dependencies &amp; Local</h3>
+            <p>Pure static Win32 C++17 (~1.2 MB) — no .NET runtime, no VC++ Redistributable, no telemetry. Settings stay in <code>%AppData%\ClickShift\native.ini</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>See it in action</h2>
+          <p>Click any tab to preview ClickShift’s Dark Obsidian Fluent interface. Click an image to zoom.</p>
+        </div>
+
+        <div class="gallery-tabs" role="tablist" aria-label="App screenshots">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-img="assets/buttons.png" data-caption="Buttons — Interactive mouse diagram with 1×/2×/3×/Hold mappings and 38 built-in shortcut presets.">Buttons</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-img="assets/scroll-speed.png" data-caption="Scroll &amp; Speed — Quick wheel shortcuts, scroll feel sliders, mouse speed tuning, and a live Try It Here area.">Scroll &amp; Speed</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-img="assets/app-profiles.png" data-caption="App Profiles — Automatically switch mouse mappings per active app process with instant profile controls.">App Profiles</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-img="assets/settings.png" data-caption="Settings — Default scroll trigger mode, Windows startup &amp; tray toggles, HUD toasts, and global pause hotkey.">Settings</button>
+        </div>
+
+        <div class="gallery-frame">
+          <img
+            id="gallery-image"
+            src="assets/buttons.png"
+            alt="ClickShift screenshot preview"
+            data-zoom="true"
+          />
+          <p id="gallery-caption" class="gallery-caption">
+            Buttons — Interactive mouse diagram with 1×/2×/3×/Hold mappings and 38 built-in shortcut presets.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="section">
+      <div class="container">
+        <div class="security-card">
+          <div>
+            <div class="badge-signed">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+              SignPath Foundation Code Signing
+            </div>
+            <h2>Verified &amp; Transparent Builds</h2>
+            <p>
+              Free code signing provided by
+              <a href="https://about.signpath.io/" target="_blank" rel="noopener">SignPath.io</a>,
+              certificate by
+              <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a>.
+            </p>
+            <ul class="policy-list">
+              <li>Official Windows releases of <code>ClickShift.exe</code> are built directly from public source in GitHub Actions.</li>
+              <li>Signing keys stay exclusively in SignPath’s Hardware Security Module (HSM) and are never accessible to maintainers.</li>
+              <li>ClickShift runs 100% locally with no telemetry, analytics, or outbound network requests.</li>
+            </ul>
+            <a
+              class="btn btn-secondary btn-sm"
+              href="https://github.com/Vishal-akodiya/ClickShift#code-signing-policy"
+              target="_blank"
+              rel="noopener"
+            >
+              Read Full Code Signing Policy
+            </a>
+          </div>
+
+          <div class="verify-box">
+            <h3>Verify a Download</h3>
+            <p>After downloading <code>ClickShift.exe</code> from GitHub Releases, verify its Authenticode signature in PowerShell:</p>
+            <div class="code-row">
+              <code id="cmd-sig">Get-AuthenticodeSignature .\ClickShift.exe</code>
+              <button class="copy-btn" data-copy="cmd-sig">Copy</button>
+            </div>
+            <p>Or verify its SHA-256 checksum against the release’s <code>.sha256</code> file:</p>
+            <div class="code-row">
+              <code id="cmd-hash">Get-FileHash .\ClickShift.exe -Algorithm SHA256</code>
+              <button class="copy-btn" data-copy="cmd-hash">Copy</button>
+            </div>
+            <p class="verify-note">
+              You can also right-click <code>ClickShift.exe</code> → <strong>Properties</strong> → <strong>Digital Signatures</strong> to inspect the certificate.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>© 2026 Vishal Akodiya · ClickShift is open source under the <a href="https://github.com/Vishal-akodiya/ClickShift/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>.</div>
+      <div class="footer-links">
+        <a href="https://github.com/Vishal-akodiya/ClickShift/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/Vishal-akodiya/ClickShift" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="lightbox" class="lightbox" aria-hidden="true">
+    <img id="lightbox-img" src="" alt="Zoomed ClickShift screenshot" />
+  </div>
+
+  <script>
+    // Screenshot tabs
+    const tabs = document.querySelectorAll('.tab-btn');
+    const galleryImage = document.getElementById('gallery-image');
+    const galleryCaption = document.getElementById('gallery-caption');
+
+    tabs.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tabs.forEach((t) => {
+          t.classList.remove('active');
+          t.setAttribute('aria-selected', 'false');
+        });
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
+        galleryImage.src = btn.dataset.img;
+        galleryCaption.textContent = btn.dataset.caption;
+      });
+    });
+
+    // Lightbox zoom
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightbox-img');
+
+    document.querySelectorAll('[data-zoom="true"]').forEach((img) => {
+      img.addEventListener('click', () => {
+        lightboxImg.src = img.src;
+        lightbox.classList.add('open');
+        lightbox.setAttribute('aria-hidden', 'false');
+      });
+    });
+
+    const closeLightbox = () => {
+      lightbox.classList.remove('open');
+      lightbox.setAttribute('aria-hidden', 'true');
+    };
+    lightbox.addEventListener('click', closeLightbox);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeLightbox();
+    });
+
+    // Copy buttons
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const text = document.getElementById(btn.dataset.copy).textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          const prev = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = prev; }, 1400);
+        } catch {
+          btn.textContent = 'Select & copy';
+        }
+      });
+    });
+
+    // Resolve latest GitHub release automatically when published
+    (async () => {
+      try {
+        const res = await fetch('https://api.github.com/repos/Vishal-akodiya/ClickShift/releases/latest');
+        if (!res.ok) return;
+        const release = await res.json();
+        const exe = (release.assets || []).find((a) => a.name.toLowerCase() === 'clickshift.exe');
+        if (!exe) return;
+        document.querySelectorAll('[data-download-link]').forEach((el) => {
+          el.href = exe.browser_download_url;
+        });
+        const mb = (exe.size / (1024 * 1024)).toFixed(2);
+        document.getElementById('download-label').textContent = `Download ${release.tag_name} (Windows)`;
+        document.getElementById('release-meta').textContent =
+          `Latest release: ${release.tag_name} · ${mb} MB standalone · Windows 10 / 11 (x64)`;
+      } catch {
+        // Keep default fallback link to GitHub Releases page
+      }
+    })();
+  </script>
+</body>
+</html>
