@@ -1,0 +1,161 @@
+name: Build, Sign & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      sign_and_release:
+        description: 'Submit to SignPath and publish GitHub Release (requires SignPath secrets/vars)'
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: 'Release tag to publish (used when sign_and_release is true)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ClickShift.exe (Unsigned)
+    runs-on: windows-latest
+
+    outputs:
+      artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      artifact-name: ${{ steps.upload-unsigned.outputs.artifact-name || 'ClickShift-unsigned' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build native Win32 executable
+        shell: cmd
+        run: ClickShiftNative\build.bat --nopause
+
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          $exe = "publish_native/ClickShift.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Expected binary not found at $exe"
+            exit 1
+          }
+          $item = Get-Item $exe
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Built: $($item.FullName) ($($item.Length) bytes)"
+          Write-Host "Unsigned SHA-256: $hash"
+
+      - name: Upload unsigned artifact for SignPath
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClickShift-unsigned
+          path: publish_native/ClickShift.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-and-release:
+    name: Sign with SignPath & Publish Release
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && inputs.sign_and_release == true))
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.release_tag }}" -ne "") {
+            $tag = "${{ inputs.release_tag }}"
+          } elseif ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            Write-Error "No release tag found. Push a v* tag or provide release_tag input."
+            exit 1
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag"
+
+      - name: Validate SignPath configuration
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORG_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          $missing = @()
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) { $missing += 'secret: SIGNPATH_API_TOKEN' }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID)) { $missing += 'variable: SIGNPATH_ORG_ID' }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)) { $missing += 'variable: SIGNPATH_PROJECT_SLUG' }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_SIGNING_POLICY_SLUG)) { $missing += 'variable: SIGNPATH_SIGNING_POLICY_SLUG' }
+          if ($missing.Count -gt 0) {
+            Write-Error "Missing required SignPath configuration: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Submit signing request to SignPath
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Log SignPath request URL
+        shell: pwsh
+        run: |
+          Write-Host "SignPath signing request: ${{ steps.signpath.outputs.signing-request-web-url }}"
+
+      - name: Locate signed binary and generate SHA-256 checksum
+        id: checksum
+        shell: pwsh
+        run: |
+          $signedExe = Get-ChildItem -Path "signed" -Recurse -Filter "ClickShift.exe" | Select-Object -First 1
+          if (-not $signedExe) {
+            Write-Error "Signed ClickShift.exe not found under signed/"
+            Get-ChildItem -Path "signed" -Recurse
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $destExe = "release/ClickShift.exe"
+          Copy-Item -Path $signedExe.FullName -Destination $destExe -Force
+
+          $sig = Get-AuthenticodeSignature -FilePath $destExe
+          Write-Host "Signature status: $($sig.Status)"
+          if ($sig.SignerCertificate) {
+            Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+          }
+
+          $hash = (Get-FileHash -Path $destExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ClickShift.exe" | Set-Content -Path "release/ClickShift.exe.sha256" -Encoding ascii
+          Write-Host "Signed SHA-256: $hash"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release/ClickShift.exe
+            release/ClickShift.exe.sha256

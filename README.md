@@ -46,5 +46,26 @@ Settings and profiles are stored locally in:
 %AppData%\ClickShift\native.ini
 ```
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Signed artifacts:** Only official Windows release builds of `ClickShift.exe` produced by the [GitHub Actions release workflow](.github/workflows/release.yml) from this public repository are signed via SignPath.
+- **Build & key security:** All release binaries are built in GitHub Actions on `windows-latest` directly from source using `ClickShiftNative/build.bat --nopause`. Signing keys are stored exclusively in SignPath's Hardware Security Module (HSM) and are never exported or accessible to maintainers.
+- **Privacy & network behavior:** ClickShift operates locally and does not collect telemetry, send usage analytics, or make outbound network requests. All settings and profiles are stored locally on the user's machine in `%AppData%\ClickShift\native.ini`.
+
+### Team Roles
+- **Committers and Reviewers:** [Vishal Akodiya](https://github.com/Vishal-akodiya)
+- **Signing Approvers:** [Vishal Akodiya](https://github.com/Vishal-akodiya)
+
+All accounts with repository write access or SignPath approver permissions are protected with multi-factor authentication (MFA).
+
+### Verify a Release Signature
+After downloading `ClickShift.exe` from GitHub Releases, you can verify its Authenticode signature in PowerShell:
+```powershell
+Get-AuthenticodeSignature .\ClickShift.exe
+```
+Or right-click `ClickShift.exe` → **Properties** → **Digital Signatures** to confirm it is signed by **SignPath Foundation**.
+
 ## License
 [MIT License](LICENSE) © 2026 Vishal Akodiya
