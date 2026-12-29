@@ -375,6 +375,14 @@ bool HookEngine::HandleWheel(bool horizontal, const MSLLHOOKSTRUCT& info, const 
         bool alt = InputSender::IsAltDown();
         bool shift = InputSender::IsShiftDown();
 
+        auto effectiveCooldown = [](const ButtonMapping& m) -> ULONGLONG {
+            if (m.action.type == ActionType::Preset &&
+                (m.action.preset == PresetId::VolumeUp || m.action.preset == PresetId::VolumeDown)) {
+                return static_cast<ULONGLONG>((std::min)((std::max)(m.cooldownMs, 0), 60));
+            }
+            return static_cast<ULONGLONG>((std::max)(m.cooldownMs, 0));
+        };
+
         // 1. Chord & modifier modes
         for (const auto& m : mappings) {
             bool match = false;
@@ -392,8 +400,11 @@ bool HookEngine::HandleWheel(bool horizontal, const MSLLHOOKSTRUCT& info, const 
             MarkChordConsumed(m.scrollMode);
             tr.accum += std::abs(static_cast<int>(rawDelta));
             if (tr.accum >= WHEEL_DELTA) {
-                tr.accum %= WHEEL_DELTA;
-                DispatchActionAsync(m.action, std::wstring(ScrollModeName(m.scrollMode)) + L" → " + m.action.Summary(), target);
+                tr.accum = 0;
+                if (now - tr.lastTriggerMs >= effectiveCooldown(m)) {
+                    tr.lastTriggerMs = now;
+                    DispatchActionAsync(m.action, std::wstring(ScrollModeName(m.scrollMode)) + L" → " + m.action.Summary(), target);
+                }
             }
             return true;
         }
@@ -404,10 +415,10 @@ bool HookEngine::HandleWheel(bool horizontal, const MSLLHOOKSTRUCT& info, const 
             int need = (m.scrollMode == ScrollTriggerMode::RapidFlick2) ? 2 : 3;
             tr.accum += std::abs(static_cast<int>(rawDelta));
             if (tr.accum >= WHEEL_DELTA) {
-                tr.accum %= WHEEL_DELTA;
+                tr.accum = 0;
                 tr.flickCount = (now - tr.lastFlickMs <= static_cast<ULONGLONG>(snap.rapidFlickMs)) ? tr.flickCount + 1 : 1;
                 tr.lastFlickMs = now;
-                if (tr.flickCount >= need && now - tr.lastTriggerMs >= static_cast<ULONGLONG>(m.cooldownMs)) {
+                if (tr.flickCount >= need && now - tr.lastTriggerMs >= effectiveCooldown(m)) {
                     tr.flickCount = 0;
                     tr.lastTriggerMs = now;
                     DispatchActionAsync(m.action, std::wstring(ScrollModeName(m.scrollMode)) + L" → " + m.action.Summary(), target);
@@ -422,8 +433,11 @@ bool HookEngine::HandleWheel(bool horizontal, const MSLLHOOKSTRUCT& info, const 
             if (m.scrollMode != ScrollTriggerMode::AlwaysReplace) continue;
             tr.accum += std::abs(static_cast<int>(rawDelta));
             if (tr.accum >= WHEEL_DELTA) {
-                tr.accum %= WHEEL_DELTA;
-                DispatchActionAsync(m.action, m.action.Summary(), target);
+                tr.accum = 0;
+                if (now - tr.lastTriggerMs >= effectiveCooldown(m)) {
+                    tr.lastTriggerMs = now;
+                    DispatchActionAsync(m.action, m.action.Summary(), target);
+                }
             }
             return true;
         }
@@ -433,8 +447,8 @@ bool HookEngine::HandleWheel(bool horizontal, const MSLLHOOKSTRUCT& info, const 
             if (m.scrollMode != ScrollTriggerMode::PassThrough) continue;
             tr.accum += std::abs(static_cast<int>(rawDelta));
             if (tr.accum >= WHEEL_DELTA) {
-                tr.accum %= WHEEL_DELTA;
-                if (now - tr.lastTriggerMs >= static_cast<ULONGLONG>(m.cooldownMs)) {
+                tr.accum = 0;
+                if (now - tr.lastTriggerMs >= effectiveCooldown(m)) {
                     tr.lastTriggerMs = now;
                     DispatchActionAsync(m.action, m.action.Summary(), target);
                 }
