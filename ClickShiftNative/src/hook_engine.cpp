@@ -264,7 +264,7 @@ void HookEngine::HandleMouseMove(POINT pt, const Snapshot& snap) {
                 st.deferredDown = false;
                 st.passedDown = true;
                 auto btn = static_cast<MouseTarget>(i);
-                std::thread([btn]() { InputSender::SendMouseDown(btn); }).detach();
+                InputSender::SendMouseDown(btn);
             }
         }
     }
@@ -316,14 +316,20 @@ bool HookEngine::HandleButtonUp(MouseTarget btn, const Snapshot& snap) {
     int idx = static_cast<int>(btn);
     auto& st = _btnStates[idx];
     bool wasDeferred = st.deferredDown;
+    bool wasPassed = st.passedDown;
     bool wasChord = st.chordConsumed;
     bool wasHold = st.holdTriggered;
 
     SetDown(idx, false);
     st.deferredDown = false;
+    st.passedDown = false;
     st.holdGen.fetch_add(1);
 
-    if (wasChord) { st.chordConsumed = false; return true; }
+    if (wasChord) {
+        st.chordConsumed = false;
+        if (wasPassed) InputSender::SendMouseUp(btn);
+        return true;
+    }
     if (wasHold && wasDeferred) { st.holdTriggered = false; return true; }
     if (wasHold) { st.holdTriggered = false; return false; }
 
@@ -344,7 +350,7 @@ bool HookEngine::HandleButtonUp(MouseTarget btn, const Snapshot& snap) {
     }
 
     if (wasDeferred) {
-        std::thread([btn]() { InputSender::SendMouseClick(btn); }).detach();
+        InputSender::SendMouseClick(btn);
         return true;
     }
 
